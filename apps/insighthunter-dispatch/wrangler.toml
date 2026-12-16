@@ -1,7 +1,6 @@
 name = "insighthunter-dispatch"
 main = "src/index.ts"
-compatibility_date = "2026-07-01"
-compatibility_flags = ["nodejs_compat"]
+compatibility_date = "2026-09-06"
 
 [observability]
 enabled = true
@@ -9,17 +8,14 @@ enabled = true
 [vars]
 APP_NAME = "insighthunter-dispatch"
 ENVIRONMENT = "development"
+AUTH_LOGIN_URL = "https://auth.insighthunter.dev/login"
 
-# Secret: run `wrangler secret put ADMIN_TOKEN` (never commit it)
-
-[[d1_databases]]
-binding = "DB"
-database_name = "insighthunter-dispatch"
-database_id = "2a0331eb-4775-4ad2-9126-0560336486df"
+# No `routes` on purpose: app.insighthunter.dev is still served by
+# insighthunter-dashboard. Add the route here only at cutover.
 
 [[dispatch_namespaces]]
 binding = "DISPATCH"
-namespace = "production"
+namespace = "insighthunter-tenants"
 
 [[services]]
 binding = "AUTH"

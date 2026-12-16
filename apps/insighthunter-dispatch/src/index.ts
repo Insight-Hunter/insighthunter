@@ -1,85 +1,119 @@
-import type { D1Database, DispatchNamespace, Fetcher } from "@cloudflare/workers-types";
+import type { DispatchNamespace, Fetcher } from "@cloudflare/workers-types";
 import { Hono } from "hono";
-import type { MiddlewareHandler } from "hono";
 
 export interface Env {
-  DB: D1Database;
   DISPATCH: DispatchNamespace;
   AUTH: Fetcher;
-  ADMIN_TOKEN: string;
+  AUTH_LOGIN_URL: string;
 }
+
+interface VerifiedSession {
+  valid?: boolean;
+  userId?: string;
+  tenantId?: string;
+  tenantStatus?: string;
+  role?: string;
+  tier?: string;
+  email?: string;
+  name?: string;
+  orgName?: string;
+}
+
+// Per-plan runtime caps applied to every tenant Worker invocation.
+const LIMITS: Record<string, { cpuMs: number; subRequests: number }> = {
+  startup: { cpuMs: 50, subRequests: 50 },
+  standard: { cpuMs: 200, subRequests: 200 },
+  pro: { cpuMs: 500, subRequests: 500 },
+};
+
+const IDENTITY_HEADERS = [
+  "x-user-id",
+  "x-org-id",
+  "x-organization-id",
+  "x-tenant-id",
+  "x-user-role",
+  "x-user-email",
+  "x-user-name",
+  "x-org-name",
+  "x-org-plan",
+];
 
 const app = new Hono<{ Bindings: Env }>();
 
-const adminOnly: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
-  const supplied = c.req.header("authorization") ?? "";
-  const expected = `Bearer ${c.env.ADMIN_TOKEN ?? ""}`;
-  if (!c.env.ADMIN_TOKEN || supplied.length !== expected.length) {
-    return c.json({ error: "unauthorized" }, 401);
-  }
-  let diff = 0;
-  for (let i = 0; i < expected.length; i++) diff |= supplied.charCodeAt(i) ^ expected.charCodeAt(i);
-  if (diff !== 0) return c.json({ error: "unauthorized" }, 401);
-  await next();
-};
-
 app.get("/health", (c) => c.json({ service: "dispatch", ok: true }));
 
-app.use("/tenants", adminOnly);
-app.use("/tenants/*", adminOnly);
-
-app.get("/tenants", async (c) => {
-  const { results } = await c.env.DB.prepare(
-    "SELECT id, name, owner_email, status, created_at FROM tenants ORDER BY created_at DESC",
-  ).all();
-  return c.json({ items: results });
-});
-
-app.post("/tenants", async (c) => {
-  const body = await c.req.json<{ name: string; ownerEmail: string }>();
-  if (!body.name || !body.ownerEmail) {
-    return c.json({ error: "name and ownerEmail are required" }, 400);
-  }
-  const id = crypto.randomUUID();
-  const createdAt = new Date().toISOString();
-  await c.env.DB.prepare(
-    "INSERT INTO tenants (id, name, owner_email, status, created_at) VALUES (?, ?, ?, 'active', ?)",
-  )
-    .bind(id, body.name, body.ownerEmail, createdAt)
-    .run();
-  return c.json({ provisioned: true, tenantId: id }, 201);
-});
-
-app.patch("/tenants/:id/suspend", async (c) => {
-  const { id } = c.req.param();
-  await c.env.DB.prepare("UPDATE tenants SET status = 'suspended' WHERE id = ?").bind(id).run();
-  return c.json({ suspended: true, id });
-});
-
-// Tenant routing: session -> tenantId -> active check -> per-tenant WfP Worker.
 app.all("*", async (c) => {
-  const session = await c.env.AUTH.fetch(
-    new Request("https://auth/internal/session", { headers: c.req.raw.headers }),
-  );
-  if (!session.ok) {
-    return c.redirect("https://auth.insighthunter.app/login", 302);
-  }
-  const { tenantId } = (await session.json()) as { tenantId?: string };
-  if (!tenantId) return c.json({ error: "no tenant for session" }, 403);
+  const req = c.req.raw;
+  const cookie = req.headers.get("cookie");
+  const authorization = req.headers.get("authorization");
 
-  const tenant = await c.env.DB.prepare("SELECT status FROM tenants WHERE id = ?")
-    .bind(tenantId)
-    .first<{ status: string }>();
-  if (!tenant || tenant.status !== "active") {
-    return c.json({ error: "tenant inactive" }, 403);
+  let session: VerifiedSession | null = null;
+  try {
+    const res = await c.env.AUTH.fetch(
+      new Request("https://auth/session/verify", {
+        headers: {
+          ...(cookie ? { cookie } : {}),
+          ...(authorization ? { authorization } : {}),
+        },
+      }),
+    );
+    if (res.ok) session = (await res.json()) as VerifiedSession;
+  } catch (err) {
+    console.error("auth verify failed", err);
+    return c.json({ error: "auth_unavailable" }, 503, { "Retry-After": "5" });
   }
+
+  if (!session?.valid || !session.tenantId || !session.userId) {
+    const wantsHtml = req.method === "GET" && (req.headers.get("accept") ?? "").includes("text/html");
+    if (wantsHtml) {
+      const login = new URL(c.env.AUTH_LOGIN_URL);
+      login.searchParams.set("return_to", req.url);
+      return c.redirect(login.toString(), 302);
+    }
+    return c.json({ error: "unauthenticated" }, 401);
+  }
+
+  if (session.tenantStatus === "provisioning") {
+    return c.json({ error: "tenant_provisioning", message: "Your workspace is still being set up." }, 503, { "Retry-After": "10" });
+  }
+  if (session.tenantStatus !== "active") {
+    return c.json({ error: "tenant_inactive", status: session.tenantStatus }, 403);
+  }
+
+  // Never let a caller spoof identity, and keep auth tokens away from tenant code.
+  const headers = new Headers(req.headers);
+  for (const h of IDENTITY_HEADERS) headers.delete(h);
+  headers.delete("authorization");
+  if (cookie) {
+    const kept = cookie
+      .split(";")
+      .map((p) => p.trim())
+      .filter((p) => p && !p.startsWith("ih_"));
+    if (kept.length > 0) headers.set("cookie", kept.join("; "));
+    else headers.delete("cookie");
+  }
+  headers.set("X-Tenant-Id", session.tenantId);
+  headers.set("X-Org-Id", session.tenantId);
+  headers.set("x-organization-id", session.tenantId);
+  headers.set("X-User-Id", session.userId);
+  headers.set("x-user-id", session.userId);
+  if (session.role) headers.set("X-User-Role", session.role);
+  if (session.email) headers.set("X-User-Email", session.email);
+  if (session.name) headers.set("X-User-Name", session.name);
+  if (session.orgName) headers.set("X-Org-Name", session.orgName);
+  if (session.tier) headers.set("X-Org-Plan", session.tier);
 
   try {
-    const worker = c.env.DISPATCH.get(`tenant-${tenantId}`);
-    return await worker.fetch(c.req.raw);
+    const limits = LIMITS[session.tier ?? "startup"] ?? LIMITS.startup;
+    const worker = c.env.DISPATCH.get(`tenant-${session.tenantId}`, {}, { limits });
+    return await worker.fetch(new Request(req, { headers }));
   } catch (err) {
-    console.error("dispatch failure", tenantId, err);
-    return c.json({ error: "tenant unavailable" }, 503);
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("dispatch failure", session.tenantId, message);
+    if (/not found/i.test(message)) {
+      return c.json({ error: "tenant_not_ready" }, 503, { "Retry-After": "10" });
+    }
+    return c.json({ error: "tenant_unavailable" }, 502);
   }
 });
 
