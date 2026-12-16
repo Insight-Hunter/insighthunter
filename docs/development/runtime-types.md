@@ -5,7 +5,7 @@ Use Wrangler-generated runtime types for Worker apps.
 ## Commands
 '''bash
 pnpm --filter @insighthunter/insighthunter-auth run cf:types
-pnpm --filter @insighthunter/insighthunter-main run cf:types
+pnpm --filter @insighthunter/marketing run cf:types
 pnpm cf:types
 '''
 

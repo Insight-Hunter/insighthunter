@@ -48,8 +48,8 @@ wrangler d1 execute insighthunter-db --file=packages/database/migrations/0007_pl
 | `src/session.ts` | Fixed template literal bug (was using `'` instead of `` ` ``) |
 | `src/legacy.ts` | NEW — existing JWT auth logic moved here; zero breaking changes |
 
-### `apps/insighthunter-main` — Dashboard launcher
-MS365-style app grid at `app.insighthunter.dev`. Protected by `authGuard()`. Shows all 12 apps with icons and descriptions.
+### `apps/insighthunter-dashboard` — Dashboard launcher
+MS365-style app grid at `app.insighthunter.dev`. Protected by `authGuard()`. Shows all 12 apps with icons and descriptions. (This role was originally built in the now-decommissioned `insighthunter-main`.)
 
 ## How to add auth to any existing app
 
