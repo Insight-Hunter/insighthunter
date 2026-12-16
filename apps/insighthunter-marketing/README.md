@@ -80,6 +80,7 @@ pnpm --filter @insighthunter/marketing build        # wrangler deploy --dry-run
   `LEADS` namespace above; informational until a real delivery integration
   reads from it (see the validation report).
 
-No `routes` entry is defined — `insighthunter.dev` is currently routed to
-`apps/insighthunter-main`. Cutting the production domain over to this Worker
-is an explicit infrastructure change outside this app's scope.
+No `routes` entry is defined. `apps/insighthunter-main` is decommissioned and
+must not be redeployed, so `insighthunter.dev` / `www.insighthunter.dev` must
+be routed to this Worker. Cutting the production domain over is an explicit
+infrastructure change outside this app's scope.

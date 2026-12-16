@@ -2,9 +2,9 @@
 
 # Deployment
 
-All applications run as Cloudflare Workers. The static marketing shell is
-served by 'insighthunter-main'. API traffic is routed through
-'insighthunter-gateway'.
+All applications run as Cloudflare Workers. The public marketing site is
+served by 'insighthunter-marketing' ('insighthunter-main' is decommissioned).
+API traffic is routed through 'insighthunter-gateway'.
 
 ---
 
@@ -20,7 +20,6 @@ It runs 'wrangler deploy' for each Worker in dependency order:
 5. 'insighthunter-bizforma'
 6. 'insighthunter-dispatch'
 7. 'insighthunter-gateway'
-8. 'insighthunter-main'
 
 ---
 
@@ -66,7 +65,6 @@ Required secrets per service:
 | insighthunter-auth      | JWT_SECRET        |
 | insighthunter-gateway   | CF_API_TOKEN      |
 | insighthunter-ledger    | (none — uses D1)  |
-| insighthunter-main      | (none — uses D1)  |
 
 ---
 
