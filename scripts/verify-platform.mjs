@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 const root = resolve(import.meta.dirname, "..");
 
 const requiredApps = [
-  "insighthunter-main",
+  "insighthunter-marketing",
   "insighthunter-auth",
   "insighthunter-dashboard",
   "insighthunter-payments",
@@ -41,7 +41,7 @@ await Promise.all([
     check(`apps/${app}/package.json`),
     check(`apps/${app}/wrangler.toml`),
   ]),
-  ...requiredMarketingPages.map((page) => check(`apps/insighthunter-main/src/pages/${page}`)),
+  ...requiredMarketingPages.map((page) => check(`apps/insighthunter-marketing/src/pages/${page}`)),
 ]);
 
 const rootPackage = JSON.parse(await readFile(resolve(root, "package.json"), "utf8"));

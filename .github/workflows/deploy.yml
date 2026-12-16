@@ -83,7 +83,3 @@ jobs:
       - name: Deploy insighthunter-gateway
         run: pnpm --filter @insighthunter/gateway wrangler deploy
         working-directory: ${{ github.workspace }}
-
-      - name: Deploy insighthunter-main
-        run: pnpm --filter @insighthunter/insighthunter-main wrangler deploy
-        working-directory: ${{ github.workspace }}
