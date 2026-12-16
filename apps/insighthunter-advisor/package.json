@@ -1,5 +1,5 @@
 {
-  "name": "@insighthunter/advisor",
+  "name": "insighthunter-advisor",
   "private": true,
   "type": "module",
   "scripts": {
