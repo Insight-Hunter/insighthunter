@@ -10,10 +10,20 @@ enabled = true
 APP_NAME = "insighthunter-dispatch"
 ENVIRONMENT = "development"
 
+# Secret: run `wrangler secret put ADMIN_TOKEN` (never commit it)
+
 [[d1_databases]]
 binding = "DB"
 database_name = "insighthunter-dispatch"
 database_id = "2a0331eb-4775-4ad2-9126-0560336486df"
+
+[[dispatch_namespaces]]
+binding = "DISPATCH"
+namespace = "production"
+
+[[services]]
+binding = "AUTH"
+service = "insighthunter-auth"
 
 [dev]
 inspector_port = 9235
