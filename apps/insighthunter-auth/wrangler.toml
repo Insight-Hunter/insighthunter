@@ -38,6 +38,15 @@ max_batch_timeout = 10
 max_retries = 5
 dead_letter_queue = "insighthunter-provisioning-dlq"
 
+[[workflows]]
+name = "tenant-provisioning"
+binding = "PROVISIONING_WORKFLOW"
+class_name = "TenantProvisioningWorkflow"
+
+[[r2_buckets]]
+binding = "TENANT_ARTIFACTS"
+bucket_name = "insighthunter-tenant-artifacts"
+
 [[analytics_engine_datasets]]
 binding = "AUTH_ANALYTICS"
 dataset = "insighthunter_auth_events"

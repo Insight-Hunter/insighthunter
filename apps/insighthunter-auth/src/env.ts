@@ -1,8 +1,9 @@
-
 export interface Env {
   AUTH_DB: D1Database;
   SESSION_KV: KVNamespace;
   PROVISIONING_QUEUE: Queue<ProvisioningMessage>;
+  PROVISIONING_WORKFLOW: Workflow<ProvisioningMessage>;
+  TENANT_ARTIFACTS: R2Bucket;
   RATE_LIMITER: DurableObjectNamespace;
   AUTH_ANALYTICS: AnalyticsEngineDataset;
   BOOKKEEPING_SERVICE: Fetcher;

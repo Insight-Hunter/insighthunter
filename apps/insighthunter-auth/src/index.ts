@@ -7,6 +7,7 @@ import { handleProvisioningBatch } from './queue/provisioning-consumer.js';
 
 export { RateLimiter } from './lib/rate-limiter.js';
 export { UserVault } from './vault.js';
+export { TenantProvisioningWorkflow } from './workflows/tenant-provisioning.js';
 
 const app = new Hono<{ Bindings: Env }>();
 
