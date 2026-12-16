@@ -90,7 +90,7 @@ curl -X POST https://payments.insighthunter.dev/portal \
 
 ## How this fits the rest of the platform
 
-- **insighthunter-main** (Astro marketing site) calls `GET /catalog` to
+- **insighthunter-marketing** (public marketing site) calls `GET /catalog` to
   render tier/add-on pricing, and on "Subscribe" click, calls `POST
   /checkout` (after the user is logged in via insighthunter-auth) and
   redirects the browser to the returned `checkoutUrl`.
