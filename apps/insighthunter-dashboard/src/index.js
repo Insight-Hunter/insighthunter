@@ -24,9 +24,13 @@ const APP_TILES = [
 ];
 const TIER_RANK = { lite: 0, standard: 1, pro: 2, enterprise: 3 };
 
+function statusPage(title, message, refresh) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="5">' : ""}<title>${title}</title><style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#0f172a;color:#e2e8f0}main{max-width:28rem;padding:2rem;text-align:center}</style></head><body><main><h1>${title}</h1><p>${message}</p></main></body></html>`;
+}
+
 app.get("/health", (c) => c.json({ ok: true, service: "insighthunter-dashboard" }));
 
-// ── Auth gate for everything else ───────────────────────────────────────────
+// ── Auth gate for everything else ────────────────────────────────────────────────────────
 app.use("*", async (c, next) => {
   if (c.req.path === "/health") return next();
   const session = await verifySession(c.req.raw, c.env);
@@ -39,13 +43,31 @@ app.use("*", async (c, next) => {
   await next();
 });
 
+// ── Tenant readiness guard ──────────────────────────────────────────────────────
+// Fails closed: anything other than status "active" (including a missing
+// status) is blocked. /api/session stays open so the UI can poll the status.
+app.use("*", async (c, next) => {
+  if (c.req.path === "/health" || c.req.path === "/api/session") return next();
+  const status = c.get("session").tenantStatus;
+  if (status === "active") return next();
+
+  const isApi = c.req.path.startsWith("/api/");
+  if (status === "provisioning") {
+    c.header("Retry-After", "5");
+    if (isApi) return c.json({ error: "tenant_provisioning", status, retryAfterSeconds: 5 }, 503);
+    return c.html(statusPage("Setting up your workspace", "We are preparing your Business Command Center. This page refreshes automatically.", true), 503);
+  }
+  if (isApi) return c.json({ error: "tenant_unavailable", status: status ?? "unknown" }, 403);
+  return c.html(statusPage("Workspace unavailable", "Your workspace is not available right now. Please contact support.", false), 403);
+});
+
 app.get("/api/session", (c) => {
   const session = c.get("session");
   const rank = TIER_RANK[session.tier] ?? 0;
   return c.json({
     user: { userId: session.userId, email: session.email, name: session.name, role: session.role },
-    org: { name: session.orgName, tier: session.tier },
-    apps: APP_TILES.filter((a) => (TIER_RANK[a.minTier] ?? 0) <= rank),
+    org: { id: session.tenantId, name: session.orgName, tier: session.tier, status: session.tenantStatus ?? "unknown" },
+    apps: session.tenantStatus === "active" ? APP_TILES.filter((a) => (TIER_RANK[a.minTier] ?? 0) <= rank) : [],
   });
 });
 
@@ -60,7 +82,7 @@ app.get("/api/overview", async (c) => {
   }
 });
 
-// ── Invoices — insighthunter-invoicing ───────────────────────────────────────
+// ── Invoices — insighthunter-invoicing ─────────────────────────────────────────────────────────
 app.get("/api/invoices", async (c) => {
   const session = c.get("session");
   const data = await callService(c.env.INVOICING_SERVICE, "/api/invoices", session);
@@ -110,7 +132,7 @@ app.post("/api/invoices/:id/void", async (c) => {
   return c.json(result);
 });
 
-// ── Bills — insighthunter-bills ──────────────────────────────────────────────
+// ── Bills — insighthunter-bills ─────────────────────────────────────────────────────────────
 app.get("/api/bills", async (c) => {
   const session = c.get("session");
   const data = await callService(c.env.BILLS_SERVICE, "/api/bills", session);
@@ -211,7 +233,7 @@ app.post("/api/journal", async (c) => {
   return c.json(result, result.posted ? 201 : 400);
 });
 
-// ── Static assets (dashboard UI) ────────────────────────────────────────────
+// ── Static assets (dashboard UI) ────────────────────────────────────────────────────────
 app.get("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 
 async function findOrCreateClient(env, session, name) {
