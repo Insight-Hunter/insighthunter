@@ -3,7 +3,7 @@ export interface Env {
   SESSION_KV: KVNamespace;
   PROVISIONING_QUEUE: Queue<ProvisioningMessage>;
   PROVISIONING_WORKFLOW: Workflow<ProvisioningMessage>;
-  TENANT_ARTIFACTS: R2Bucket;
+  TENANT_VAULT: DurableObjectNamespace;
   RATE_LIMITER: DurableObjectNamespace;
   AUTH_ANALYTICS: AnalyticsEngineDataset;
   BOOKKEEPING_SERVICE: Fetcher;
@@ -17,8 +17,6 @@ export interface Env {
   JWT_SECRET: string;
   STRIPE_SECRET_KEY: string;
   STRIPE_WEBHOOK_SECRET: string;
-  CF_API_TOKEN: string;
-  CF_ACCOUNT_ID: string;
 }
 
 export interface ProvisioningMessage {

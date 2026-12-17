@@ -49,12 +49,6 @@ jobs:
             --file packages/database/migrations/0004_onboarding.sql \
             --remote
 
-      - name: Apply dispatch migrations
-        run: |
-          pnpm wrangler d1 execute insighthunter-dispatch \
-            --file packages/database/migrations/0005_tenants.sql \
-            --remote
-
       # ─── Workers (dependency order) ───────────────────────────────────────
       - name: Deploy insighthunter-auth
         run: pnpm --filter @insighthunter/auth wrangler deploy
@@ -74,10 +68,6 @@ jobs:
 
       - name: Deploy insighthunter-bizforma
         run: pnpm --filter @insighthunter/bizforma wrangler deploy
-        working-directory: ${{ github.workspace }}
-
-      - name: Deploy insighthunter-dispatch
-        run: pnpm --filter @insighthunter/insighthunter-dispatch wrangler deploy
         working-directory: ${{ github.workspace }}
 
       - name: Deploy insighthunter-gateway

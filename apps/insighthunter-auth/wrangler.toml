@@ -43,10 +43,6 @@ name = "tenant-provisioning"
 binding = "PROVISIONING_WORKFLOW"
 class_name = "TenantProvisioningWorkflow"
 
-[[r2_buckets]]
-binding = "TENANT_ARTIFACTS"
-bucket_name = "insighthunter-tenant-artifacts"
-
 [[analytics_engine_datasets]]
 binding = "AUTH_ANALYTICS"
 dataset = "insighthunter_auth_events"
@@ -69,6 +65,10 @@ class_name = "RateLimiter"
 name = "USER_VAULT"
 class_name = "UserVault"
 
+[[durable_objects.bindings]]
+name = "TENANT_VAULT"
+class_name = "TenantVault"
+
 [[migrations]]
 tag = "v1"
 new_classes = ["UserVault"]
@@ -76,3 +76,7 @@ new_classes = ["UserVault"]
 [[migrations]]
 tag = "v2"
 new_sqlite_classes = ["RateLimiter"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["TenantVault"]
