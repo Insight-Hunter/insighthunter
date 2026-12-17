@@ -23,9 +23,10 @@ export async function callService(binding, path, session, init = {}) {
 }
 
 function identityHeadersFor(session) {
-  const orgId = session.userId;
+  const orgId = session.tenantId ?? session.userId;
   return {
     "X-User-Id": session.userId,
+    "X-Tenant-Id": orgId,
     "X-Org-Id": orgId,
     "X-User-Role": session.role,
     "X-User-Email": session.email,
