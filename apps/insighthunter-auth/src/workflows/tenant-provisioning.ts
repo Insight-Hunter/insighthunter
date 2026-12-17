@@ -48,14 +48,18 @@ export class TenantProvisioningWorkflow extends WorkflowEntrypoint<Env, Provisio
       });
 
       await step.do('activate', RETRY, async () => {
-        await env.AUTH_DB.prepare(`UPDATE tenants SET status = 'active' WHERE id = ?`).bind(tenantId).run();
+        await env.AUTH_DB.prepare(`UPDATE tenants SET status = 'active', provisioning_error = NULL WHERE id = ?`).bind(tenantId).run();
         await setJob(env, tenantId, 'completed', seed.skipped ? 'done (seed skipped: endpoint missing)' : 'done', null);
         env.AUTH_ANALYTICS.writeDataPoint({ blobs: ['tenant_provisioned', tenantId], doubles: [1], indexes: [tenantId] });
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      await step.do('mark-failed', async () => {
+      await step.do('mark-failed', RETRY, async () => {
         await setJob(env, tenantId, 'failed', null, message.slice(0, 500));
+        // Internal diagnostic only; never returned to clients (they only see tenantStatus 'failed').
+        await env.AUTH_DB.prepare(`UPDATE tenants SET provisioning_error = ? WHERE id = ? AND status = 'provisioning'`)
+          .bind(message.slice(0, 500), tenantId)
+          .run();
         env.AUTH_ANALYTICS.writeDataPoint({ blobs: ['tenant_provisioning_failed', tenantId, message.slice(0, 200)], doubles: [1], indexes: [tenantId] });
       });
       throw err;

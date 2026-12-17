@@ -37,6 +37,9 @@ jobs:
         run: pnpm build
 
       # ─── Database migrations ──────────────────────────────────────────────
+      - name: Apply auth migrations
+        run: pnpm --filter @insighthunter/auth exec wrangler d1 migrations apply insighthunter-auth-db --remote
+
       - name: Apply ledger migrations
         run: |
           pnpm wrangler d1 execute insighthunter-ledger \

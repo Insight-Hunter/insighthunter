@@ -84,12 +84,16 @@ export async function resolveSession(c: Ctx, tokenOverride?: string): Promise<Ve
   if (!(await c.env.SESSION_KV.get(`session:${payload.sub}`))) return null;
 
   const row = await c.env.AUTH_DB.prepare(
-    `SELECT u.email, u.status AS user_status, t.organization_name, t.status AS tenant_status
+    `SELECT u.email, u.status AS user_status, t.organization_name, t.status AS tenant_status, t.provisioning_error
      FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = ? AND t.id = ?`,
   )
     .bind(payload.sub, payload.tenantId)
-    .first<{ email: string; user_status: string; organization_name: string; tenant_status: string }>();
+    .first<{ email: string; user_status: string; organization_name: string; tenant_status: string; provisioning_error: string | null }>();
   if (!row || row.user_status === 'disabled') return null;
+
+  // A failed provisioning run keeps status 'provisioning' (CHECK constraint) and sets provisioning_error.
+  // Only the word 'failed' is exposed; the error text stays internal.
+  const tenantStatus = row.tenant_status === 'provisioning' && row.provisioning_error ? 'failed' : row.tenant_status;
 
   return {
     valid: true,
@@ -101,7 +105,7 @@ export async function resolveSession(c: Ctx, tokenOverride?: string): Promise<Ve
     email: row.email,
     name: row.email,
     orgName: row.organization_name,
-    tenantStatus: row.tenant_status,
+    tenantStatus,
   };
 }
 
