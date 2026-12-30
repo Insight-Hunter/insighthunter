@@ -1,7 +1,11 @@
 name = "insighthunter-ledger"
-main = "src/index.ts"
+main = "src/entry.ts"
 compatibility_date = "2026-07-01"
 compatibility_flags = ["nodejs_compat"]
+
+# Private Worker: reachable only through service bindings (e.g. the dashboard).
+# No public route and no workers.dev URL. Requires the INTERNAL_SERVICE_TOKEN secret.
+workers_dev = false
 
 [observability]
 enabled = true
@@ -14,10 +18,6 @@ ENVIRONMENT = "development"
 binding = "DB"
 database_name = "insighthunter-ledger"
 database_id = "8dc66f6a-da61-4421-a092-a4845fc0db8d"
-
-[[routes]]
-pattern = "ledger.insighthunter.dev/*"
-zone_name = "insighthunter.dev"
 
 [dev]
 inspector_port = 9238

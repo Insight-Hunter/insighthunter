@@ -3,6 +3,7 @@ export async function callService(binding, path, session, init = {}) {
     method: init.method ?? "GET",
     headers: {
       ...identityHeadersFor(session),
+      ...(session.internalToken ? { "X-Internal-Token": session.internalToken } : {}),
       ...(init.body ? { "Content-Type": "application/json" } : {}),
       ...(init.headers ?? {}),
     },

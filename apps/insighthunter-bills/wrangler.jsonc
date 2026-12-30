@@ -2,15 +2,15 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "insighthunter-bills",
-  "main": "src/index.ts",
+  "main": "src/entry.ts",
   "compatibility_date": "2026-07-29",
+  // Private Worker: reachable only through service bindings (e.g. the dashboard).
+  // No public route and no workers.dev URL. Requires the INTERNAL_SERVICE_TOKEN secret.
+  "workers_dev": false,
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1
   },
-  "routes": [
-    { "pattern": "bills.insighthunter.dev/*", "zone_name": "insighthunter.dev" }
-  ],
   "d1_databases": [
     {
       "binding": "DB",

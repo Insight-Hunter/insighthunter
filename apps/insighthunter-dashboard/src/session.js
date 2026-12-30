@@ -30,6 +30,9 @@ export async function verifySession(request, env) {
     orgName: data.orgName,
     role: data.role,
     tier: data.tier,
+    // Server-side only: sent to private module Workers as X-Internal-Token.
+    // /api/session returns explicit fields, so this is never exposed to clients.
+    internalToken: env.INTERNAL_SERVICE_TOKEN,
   };
 }
 
