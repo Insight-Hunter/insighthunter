@@ -233,6 +233,20 @@ app.post("/api/journal", async (c) => {
   return c.json(result, result.posted ? 201 : 400);
 });
 
+// ── Bookkeeping — insighthunter-bookkeeping (private; service binding + internal token) ──
+const bk = (c, path, init = {}) =>
+  callService(c.env.BOOKKEEPING_SERVICE, `/v1${path}`, c.get("session"), {
+    ...init,
+    headers: { "X-Internal-Token": c.env.INTERNAL_SERVICE_TOKEN ?? "" },
+  });
+
+app.post("/api/bookkeeping/setup", async (c) => c.json(await bk(c, "/setup", { method: "POST" }), 201));
+app.get("/api/bookkeeping/accounts", async (c) => c.json(await bk(c, "/accounts")));
+app.get("/api/bookkeeping/journal-entries", async (c) => c.json(await bk(c, "/journal-entries")));
+app.post("/api/bookkeeping/journal-entries", async (c) =>
+  c.json(await bk(c, "/journal-entries", { method: "POST", body: await c.req.json() }), 201));
+app.get("/api/bookkeeping/trial-balance", async (c) => c.json(await bk(c, "/reports/trial-balance")));
+
 // ── Static assets (dashboard UI) ────────────────────────────────────────────────────────
 app.get("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 

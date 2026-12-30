@@ -26,7 +26,8 @@
     { "binding": "INVOICING_SERVICE", "service": "insighthunter-invoicing" },
     { "binding": "BILLS_SERVICE", "service": "insighthunter-bills" },
     { "binding": "PAYROLL_SERVICE", "service": "insighthunter-payroll" },
-    { "binding": "LEDGER_SERVICE", "service": "insighthunter-ledger" }
+    { "binding": "LEDGER_SERVICE", "service": "insighthunter-ledger" },
+    { "binding": "BOOKKEEPING_SERVICE", "service": "insighthunter-bookkeeping" }
   ],
 
   "vars": {

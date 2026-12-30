@@ -6,6 +6,7 @@ import { HTTPException } from 'hono/http-exception';
 interface Env {
   BOOKKEEPING_LEDGER: DurableObjectNamespace;
   ENVIRONMENT?: string;
+  INTERNAL_SERVICE_TOKEN?: string;
 }
 
 type EntryDirection = 'DEBIT' | 'CREDIT';
@@ -108,6 +109,25 @@ app.get('/health', (c) =>
     durableObjectBound: Boolean(c.env.BOOKKEEPING_LEDGER),
   }),
 );
+
+async function tokensMatch(expected: string, presented: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(expected)),
+    crypto.subtle.digest('SHA-256', encoder.encode(presented)),
+  ]);
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+
+// Fails closed: no configured secret, or a wrong/missing header, means 401.
+app.use('/v1/*', async (c, next) => {
+  const expected = c.env.INTERNAL_SERVICE_TOKEN;
+  const presented = c.req.header('x-internal-token') ?? '';
+  if (!expected || !(await tokensMatch(expected, presented))) {
+    throw new HTTPException(401, { message: 'Unauthorized.' });
+  }
+  await next();
+});
 
 app.get('/v1/bookkeeping', (c) =>
   c.json({
