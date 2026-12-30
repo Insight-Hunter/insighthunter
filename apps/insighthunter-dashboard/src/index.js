@@ -12,9 +12,10 @@ import { callService } from "./services.js";
 const app = new Hono();
 
 // ── App launcher tiles (ported from the decommissioned insighthunter-main) ──
+// Bookkeeping is intentionally absent: its Worker is private (service binding only)
+// and has no in-app page yet. Re-add a tile pointing at the in-app route when it exists.
 const APP_TILES = [
   { slug: "insights", name: "Insights", desc: "Financial KPIs, forecasting & AI analysis", url: "https://insights.insighthunter.dev", icon: "📊", minTier: "lite" },
-  { slug: "bookkeeping", name: "Bookkeeping", desc: "Bank feeds, transactions & reconciliation", url: "https://bookkeeping.insighthunter.dev", icon: "📒", minTier: "standard" },
   { slug: "advisor", name: "Advisor", desc: "AI-driven CFO advisory using your real data", url: "https://advisor.insighthunter.dev", icon: "🤖", minTier: "standard" },
   { slug: "reports", name: "Reports", desc: "Automated financial reports & exports", url: "https://reports.insighthunter.dev", icon: "📄", minTier: "standard" },
   { slug: "payroll", name: "Payroll", desc: "Employee & contractor payroll processing", url: "https://payroll.insighthunter.dev", icon: "💰", minTier: "pro" },
@@ -234,18 +235,33 @@ app.post("/api/journal", async (c) => {
 });
 
 // ── Bookkeeping — insighthunter-bookkeeping (private; service binding + internal token) ──
+const BK_PASSTHROUGH_STATUSES = new Set([400, 404, 409, 412, 422]);
+
 const bk = (c, path, init = {}) =>
   callService(c.env.BOOKKEEPING_SERVICE, `/v1${path}`, c.get("session"), {
     ...init,
     headers: { "X-Internal-Token": c.env.INTERNAL_SERVICE_TOKEN ?? "" },
   });
 
-app.post("/api/bookkeeping/setup", async (c) => c.json(await bk(c, "/setup", { method: "POST" }), 201));
-app.get("/api/bookkeeping/accounts", async (c) => c.json(await bk(c, "/accounts")));
-app.get("/api/bookkeeping/journal-entries", async (c) => c.json(await bk(c, "/journal-entries")));
-app.post("/api/bookkeeping/journal-entries", async (c) =>
-  c.json(await bk(c, "/journal-entries", { method: "POST", body: await c.req.json() }), 201));
-app.get("/api/bookkeeping/trial-balance", async (c) => c.json(await bk(c, "/reports/trial-balance")));
+// Client-caused statuses pass through. Anything else (including a bookkeeping 401
+// from a bad token, 5xx, or network errors) becomes 502 so a misconfigured token
+// never looks like a logged-out user.
+const bkHandler = (fn) => async (c) => {
+  try {
+    return await fn(c);
+  } catch (err) {
+    if (err instanceof SyntaxError) return c.json({ error: "Invalid JSON body." }, 400);
+    const status = BK_PASSTHROUGH_STATUSES.has(err.status) ? err.status : 502;
+    return c.json({ error: status === 502 ? "Bookkeeping service unavailable." : String(err.message || err) }, status);
+  }
+};
+
+app.post("/api/bookkeeping/setup", bkHandler(async (c) => c.json(await bk(c, "/setup", { method: "POST" }), 201)));
+app.get("/api/bookkeeping/accounts", bkHandler(async (c) => c.json(await bk(c, "/accounts"))));
+app.get("/api/bookkeeping/journal-entries", bkHandler(async (c) => c.json(await bk(c, "/journal-entries"))));
+app.post("/api/bookkeeping/journal-entries", bkHandler(async (c) =>
+  c.json(await bk(c, "/journal-entries", { method: "POST", body: await c.req.json() }), 201)));
+app.get("/api/bookkeeping/trial-balance", bkHandler(async (c) => c.json(await bk(c, "/reports/trial-balance"))));
 
 // ── Static assets (dashboard UI) ────────────────────────────────────────────────────────
 app.get("*", (c) => c.env.ASSETS.fetch(c.req.raw));

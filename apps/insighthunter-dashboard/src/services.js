@@ -17,7 +17,9 @@ export async function callService(binding, path, session, init = {}) {
   }
   if (!res.ok) {
     const message = data?.error || `Request to service failed (${res.status})`;
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
