@@ -12,9 +12,10 @@ import { callService } from "./services.js";
 const app = new Hono();
 
 // ── App launcher tiles (ported from the decommissioned insighthunter-main) ──
+// Bookkeeping is intentionally absent: its Worker is private (service binding only)
+// and has no in-app page yet. Re-add a tile pointing at the in-app route when it exists.
 const APP_TILES = [
   { slug: "insights", name: "Insights", desc: "Financial KPIs, forecasting & AI analysis", url: "https://insights.insighthunter.dev", icon: "📊", minTier: "lite" },
-  { slug: "bookkeeping", name: "Bookkeeping", desc: "Bank feeds, transactions & reconciliation", url: "https://bookkeeping.insighthunter.dev", icon: "📒", minTier: "standard" },
   { slug: "advisor", name: "Advisor", desc: "AI-driven CFO advisory using your real data", url: "https://advisor.insighthunter.dev", icon: "🤖", minTier: "standard" },
   { slug: "reports", name: "Reports", desc: "Automated financial reports & exports", url: "https://reports.insighthunter.dev", icon: "📄", minTier: "standard" },
   { slug: "payroll", name: "Payroll", desc: "Employee & contractor payroll processing", url: "https://payroll.insighthunter.dev", icon: "💰", minTier: "pro" },
@@ -24,9 +25,13 @@ const APP_TILES = [
 ];
 const TIER_RANK = { lite: 0, standard: 1, pro: 2, enterprise: 3 };
 
+function statusPage(title, message, refresh) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${refresh ? '<meta http-equiv="refresh" content="5">' : ""}<title>${title}</title><style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;margin:0;background:#0f172a;color:#e2e8f0}main{max-width:28rem;padding:2rem;text-align:center}</style></head><body><main><h1>${title}</h1><p>${message}</p></main></body></html>`;
+}
+
 app.get("/health", (c) => c.json({ ok: true, service: "insighthunter-dashboard" }));
 
-// ── Auth gate for everything else ───────────────────────────────────────────
+// ── Auth gate for everything else ────────────────────────────────────────────────────────
 app.use("*", async (c, next) => {
   if (c.req.path === "/health") return next();
   const session = await verifySession(c.req.raw, c.env);
@@ -39,13 +44,31 @@ app.use("*", async (c, next) => {
   await next();
 });
 
+// ── Tenant readiness guard ──────────────────────────────────────────────────────
+// Fails closed: anything other than status "active" (including a missing
+// status) is blocked. /api/session stays open so the UI can poll the status.
+app.use("*", async (c, next) => {
+  if (c.req.path === "/health" || c.req.path === "/api/session") return next();
+  const status = c.get("session").tenantStatus;
+  if (status === "active") return next();
+
+  const isApi = c.req.path.startsWith("/api/");
+  if (status === "provisioning") {
+    c.header("Retry-After", "5");
+    if (isApi) return c.json({ error: "tenant_provisioning", status, retryAfterSeconds: 5 }, 503);
+    return c.html(statusPage("Setting up your workspace", "We are preparing your Business Command Center. This page refreshes automatically.", true), 503);
+  }
+  if (isApi) return c.json({ error: "tenant_unavailable", status: status ?? "unknown" }, 403);
+  return c.html(statusPage("Workspace unavailable", "Your workspace is not available right now. Please contact support.", false), 403);
+});
+
 app.get("/api/session", (c) => {
   const session = c.get("session");
   const rank = TIER_RANK[session.tier] ?? 0;
   return c.json({
     user: { userId: session.userId, email: session.email, name: session.name, role: session.role },
-    org: { name: session.orgName, tier: session.tier },
-    apps: APP_TILES.filter((a) => (TIER_RANK[a.minTier] ?? 0) <= rank),
+    org: { id: session.tenantId, name: session.orgName, tier: session.tier, status: session.tenantStatus ?? "unknown" },
+    apps: session.tenantStatus === "active" ? APP_TILES.filter((a) => (TIER_RANK[a.minTier] ?? 0) <= rank) : [],
   });
 });
 
@@ -60,7 +83,7 @@ app.get("/api/overview", async (c) => {
   }
 });
 
-// ── Invoices — insighthunter-invoicing ───────────────────────────────────────
+// ── Invoices — insighthunter-invoicing ─────────────────────────────────────────────────────────
 app.get("/api/invoices", async (c) => {
   const session = c.get("session");
   const data = await callService(c.env.INVOICING_SERVICE, "/api/invoices", session);
@@ -110,7 +133,7 @@ app.post("/api/invoices/:id/void", async (c) => {
   return c.json(result);
 });
 
-// ── Bills — insighthunter-bills ──────────────────────────────────────────────
+// ── Bills — insighthunter-bills ─────────────────────────────────────────────────────────────
 app.get("/api/bills", async (c) => {
   const session = c.get("session");
   const data = await callService(c.env.BILLS_SERVICE, "/api/bills", session);
@@ -211,7 +234,36 @@ app.post("/api/journal", async (c) => {
   return c.json(result, result.posted ? 201 : 400);
 });
 
-// ── Static assets (dashboard UI) ────────────────────────────────────────────
+// ── Bookkeeping — insighthunter-bookkeeping (private; service binding + internal token) ──
+const BK_PASSTHROUGH_STATUSES = new Set([400, 404, 409, 412, 422]);
+
+const bk = (c, path, init = {}) =>
+  callService(c.env.BOOKKEEPING_SERVICE, `/v1${path}`, c.get("session"), {
+    ...init,
+    headers: { "X-Internal-Token": c.env.INTERNAL_SERVICE_TOKEN ?? "" },
+  });
+
+// Client-caused statuses pass through. Anything else (including a bookkeeping 401
+// from a bad token, 5xx, or network errors) becomes 502 so a misconfigured token
+// never looks like a logged-out user.
+const bkHandler = (fn) => async (c) => {
+  try {
+    return await fn(c);
+  } catch (err) {
+    if (err instanceof SyntaxError) return c.json({ error: "Invalid JSON body." }, 400);
+    const status = BK_PASSTHROUGH_STATUSES.has(err.status) ? err.status : 502;
+    return c.json({ error: status === 502 ? "Bookkeeping service unavailable." : String(err.message || err) }, status);
+  }
+};
+
+app.post("/api/bookkeeping/setup", bkHandler(async (c) => c.json(await bk(c, "/setup", { method: "POST" }), 201)));
+app.get("/api/bookkeeping/accounts", bkHandler(async (c) => c.json(await bk(c, "/accounts"))));
+app.get("/api/bookkeeping/journal-entries", bkHandler(async (c) => c.json(await bk(c, "/journal-entries"))));
+app.post("/api/bookkeeping/journal-entries", bkHandler(async (c) =>
+  c.json(await bk(c, "/journal-entries", { method: "POST", body: await c.req.json() }), 201)));
+app.get("/api/bookkeeping/trial-balance", bkHandler(async (c) => c.json(await bk(c, "/reports/trial-balance"))));
+
+// ── Static assets (dashboard UI) ────────────────────────────────────────────────────────
 app.get("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 
 async function findOrCreateClient(env, session, name) {

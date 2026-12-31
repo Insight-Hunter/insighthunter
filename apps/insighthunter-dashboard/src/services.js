@@ -3,6 +3,7 @@ export async function callService(binding, path, session, init = {}) {
     method: init.method ?? "GET",
     headers: {
       ...identityHeadersFor(session),
+      ...(session.internalToken ? { "X-Internal-Token": session.internalToken } : {}),
       ...(init.body ? { "Content-Type": "application/json" } : {}),
       ...(init.headers ?? {}),
     },
@@ -17,15 +18,18 @@ export async function callService(binding, path, session, init = {}) {
   }
   if (!res.ok) {
     const message = data?.error || `Request to service failed (${res.status})`;
-    throw new Error(message);
+    const err = new Error(message);
+    err.status = res.status;
+    throw err;
   }
   return data;
 }
 
 function identityHeadersFor(session) {
-  const orgId = session.userId;
+  const orgId = session.tenantId ?? session.userId;
   return {
     "X-User-Id": session.userId,
+    "X-Tenant-Id": orgId,
     "X-Org-Id": orgId,
     "X-User-Role": session.role,
     "X-User-Email": session.email,

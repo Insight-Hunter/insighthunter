@@ -6,6 +6,7 @@ import { HTTPException } from 'hono/http-exception';
 interface Env {
   BOOKKEEPING_LEDGER: DurableObjectNamespace;
   ENVIRONMENT?: string;
+  INTERNAL_SERVICE_TOKEN?: string;
 }
 
 type EntryDirection = 'DEBIT' | 'CREDIT';
@@ -92,7 +93,7 @@ const DEFAULT_ACCOUNTS: Array<Omit<Account, 'id' | 'createdAt'>> = [
   { code: '6999', name: 'Ask My Accountant', type: 'EXPENSE', subtype: 'SUSPENSE', isSystem: true },
 ];
 
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<{ Bindings: Env; Variables: { scope: OrganizationScope } }>();
 
 app.use('*', cors());
 app.use('*', async (c, next) => {
@@ -109,6 +110,24 @@ app.get('/health', (c) =>
   }),
 );
 
+async function tokensMatch(expected: string, presented: string): Promise<boolean> {
+  const encoder = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest('SHA-256', encoder.encode(expected)),
+    crypto.subtle.digest('SHA-256', encoder.encode(presented)),
+  ]);
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+
+// Fails closed: no configured secret, or a wrong/missing header, means 401.
+app.use('/v1/*', async (c, next) => {
+  const expected = c.env.INTERNAL_SERVICE_TOKEN;
+  const presented = c.req.header('x-internal-token') ?? '';
+  if (!expected || !(await tokensMatch(expected, presented))) {
+    throw new HTTPException(401, { message: 'Unauthorized.' });
+  }
+  await next();
+});
 
 app.get('/v1/bookkeeping', (c) =>
   c.json({
@@ -125,40 +144,40 @@ app.use('/v1/*', async (c, next) => {
 });
 
 app.post('/v1/setup', async (c) => {
-  const scope = c.get('scope') as OrganizationScope;
+  const scope = c.get('scope');
   const stub = ledgerStub(c.env, scope.organizationId);
   const result = await stub.initialize(scope);
   return c.json(result, 201);
 });
 
 app.get('/v1/accounts', async (c) => {
-  const scope = c.get('scope') as OrganizationScope;
+  const scope = c.get('scope');
   const stub = ledgerStub(c.env, scope.organizationId);
   return c.json(await stub.listAccounts(scope));
 });
 
 app.post('/v1/accounts', async (c) => {
-  const scope = c.get('scope') as OrganizationScope;
+  const scope = c.get('scope');
   const payload = await c.req.json();
   const stub = ledgerStub(c.env, scope.organizationId);
   return c.json(await stub.createAccount(scope, payload), 201);
 });
 
 app.get('/v1/journal-entries', async (c) => {
-  const scope = c.get('scope') as OrganizationScope;
+  const scope = c.get('scope');
   const stub = ledgerStub(c.env, scope.organizationId);
   return c.json(await stub.listJournalEntries(scope));
 });
 
 app.post('/v1/journal-entries', async (c) => {
-  const scope = c.get('scope') as OrganizationScope;
+  const scope = c.get('scope');
   const payload = (await c.req.json()) as TransactionDraft;
   const stub = ledgerStub(c.env, scope.organizationId);
   return c.json(await stub.postJournalEntry(scope, payload), 201);
 });
 
 app.get('/v1/reports/trial-balance', async (c) => {
-  const scope = c.get('scope') as OrganizationScope;
+  const scope = c.get('scope');
   const stub = ledgerStub(c.env, scope.organizationId);
   return c.json(await stub.trialBalance(scope));
 });
@@ -358,7 +377,15 @@ function parseAccountType(value: unknown): AccountType {
   throw new HTTPException(400, { message: 'Invalid account type.' });
 }
 
-function validateDraft(draft: TransactionDraft, accounts: Account[]) {
+function toCents(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100);
+}
+
+function roundMoney(value: number): number {
+  return toCents(value) / 100;
+}
+
+function validateDraft(draft: TransactionDraft, accounts: Account[]): void {
   safeString(draft.description, 'description');
 
   if (!draft.effectiveAt || Number.isNaN(new Date(draft.effectiveAt).valueOf())) {
@@ -373,16 +400,34 @@ function validateDraft(draft: TransactionDraft, accounts: Account[]) {
     throw new HTTPException(400, { message: 'At least two journal lines are required.' });
   }
 
-  let debits = 0;
-  let credits = 0;
+  const accountIds = new Set(accounts.map((account) => account.id));
+  let debitCents = 0;
+  let creditCents = 0;
 
   for (const line of draft.lines) {
-    if (!accounts.some((account) => account.id === line.accountId)) {
+    if (!accountIds.has(line.accountId)) {
       throw new HTTPException(400, { message: `Unknown accountId ${line.accountId}.` });
     }
-
-  function calculateAccountBalance(type: AccountType, debits: number, credits: number) {
+    if (line.direction !== 'DEBIT' && line.direction !== 'CREDIT') {
+      throw new HTTPException(400, { message: 'Line direction must be DEBIT or CREDIT.' });
+    }
+    if (typeof line.amount !== 'number' || !Number.isFinite(line.amount) || line.amount <= 0) {
+      throw new HTTPException(400, { message: 'Line amount must be a positive number.' });
+    }
+    const cents = toCents(line.amount);
+    if (Math.abs(line.amount * 100 - cents) > 1e-6) {
+      throw new HTTPException(400, { message: 'Line amount cannot have more than two decimal places.' });
+    }
+    if (line.direction === 'DEBIT') debitCents += cents;
+    else creditCents += cents;
   }
+
+  if (debitCents !== creditCents) {
+    throw new HTTPException(400, { message: 'Journal entry is not balanced: debits must equal credits.' });
+  }
+}
+
+function calculateAccountBalance(type: AccountType, debits: number, credits: number): number {
   switch (type) {
     case 'ASSET':
     case 'EXPENSE':
@@ -394,6 +439,29 @@ function validateDraft(draft: TransactionDraft, accounts: Account[]) {
   }
 }
 
-   function roundMoney(value: number) {
-      return Math.round((value + Number.EPSILON) * 100) / 100;
-}}
+function buildTrialBalance(state: LedgerState): TrialBalanceRow[] {
+  const totals = new Map<string, { debits: number; credits: number }>();
+  for (const entry of state.journalEntries) {
+    for (const line of entry.lines) {
+      const row = totals.get(line.accountId) ?? { debits: 0, credits: 0 };
+      if (line.direction === 'DEBIT') row.debits = roundMoney(row.debits + line.amount);
+      else row.credits = roundMoney(row.credits + line.amount);
+      totals.set(line.accountId, row);
+    }
+  }
+
+  return [...state.accounts]
+    .sort((a, b) => a.code.localeCompare(b.code))
+    .map((account) => {
+      const row = totals.get(account.id) ?? { debits: 0, credits: 0 };
+      return {
+        accountId: account.id,
+        code: account.code,
+        name: account.name,
+        type: account.type,
+        debits: row.debits,
+        credits: row.credits,
+        balance: calculateAccountBalance(account.type, row.debits, row.credits),
+      };
+    });
+}
